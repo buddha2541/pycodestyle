@@ -1,0 +1,119 @@
+diff --git a/pycodestyle.py b/pycodestyle.py
+index eb73c35..fe31ac5 100755
+--- a/pycodestyle.py
++++ b/pycodestyle.py
+@@ -552,6 +552,34 @@ def indentation(logical_line, previous_logical, indent_char,
+             yield 0, tmpl % (7, 'over-indented')
+ 
+ 
++def _is_inline_block_header(tokens):
++    idx = 0
++    while idx < len(tokens) and tokens[idx][0] in (
++        tokenize.INDENT, tokenize.DEDENT, tokenize.NL,
++    ):
++        idx += 1
++    if idx >= len(tokens) or tokens[idx][0] != tokenize.NAME:
++        return False
++    first = tokens[idx][1]
++    is_def_or_class = first in {'def', 'class'} or (
++        first == 'async' and idx + 1 < len(tokens) and
++        tokens[idx + 1][0] == tokenize.NAME and
++        tokens[idx + 1][1] == 'def'
++    )
++    if not is_def_or_class:
++        return False
++    depth = 0
++    for token_type, text, _, _, _ in tokens[idx:]:
++        if token_type == tokenize.OP:
++            if text in '([{':
++                depth += 1
++            elif text in ')]}' and depth > 0:
++                depth -= 1
++            elif text == ':' and depth == 0:
++                return True
++    return False
++
++
+ @register_check
+ def continued_indentation(logical_line, tokens, indent_level, hang_closing,
+                           indent_char, indent_size, noqa, verbose):
+@@ -591,6 +619,10 @@ def continued_indentation(logical_line, tokens, indent_level, hang_closing,
+     # indents on the final continuation line; in turn, some other
+     # indents are allowed to have an extra 4 spaces.
+     indent_next = logical_line.endswith(':')
++    # Also allow an extra hanging indent on single-line def/class
++    # headers (e.g. Protocol stubs ending in `: ...`), without
++    # triggering E125/E129.
++    allow_double_hang = indent_next or _is_inline_block_header(tokens)
+ 
+     row = depth = 0
+     valid_hangs = (indent_size,) if indent_char != '\t' \
+@@ -659,7 +691,7 @@ def continued_indentation(logical_line, tokens, indent_level, hang_closing,
+                     # visual indent is broken
+                     yield (start, "E128 continuation line "
+                            "under-indented for visual indent")
+-            elif hanging_indent or (indent_next and
++            elif hanging_indent or (allow_double_hang and
+                                     rel_indent[row] == 2 * indent_size):
+                 # hanging indent is verified
+                 if close_bracket and not hang_closing:
+diff --git a/testing/data/E12.py b/testing/data/E12.py
+index dabac0d..87dc315 100644
+--- a/testing/data/E12.py
++++ b/testing/data/E12.py
+@@ -395,3 +395,9 @@ def f1():
+          open('/path/to/some/file/being/written', 'w') as file_2, \
+           open('later-misindent'):
+         file_2.write(file_1.read())
++#: E704:2:5 E126:3:17
++class _LongPollProtocol:
++    def __call__(
++                self,
++                foo: str,
++    ) -> int: ...
+diff --git a/tests/test_pycodestyle.py b/tests/test_pycodestyle.py
+index 148269a..46aa432 100644
+--- a/tests/test_pycodestyle.py
++++ b/tests/test_pycodestyle.py
+@@ -77,3 +77,41 @@ def test_read_config_prefix(tmp_path):
+     # `aaa/setup.cfg` should not be read -- it is not passed on cmdline
+     opts = read_config(opts, args, arglist, parser)
+     assert opts.exclude == ['root']
++
++
++@pytest.mark.parametrize(
++    'src',
++    (
++        'class _LongPollProtocol:\n'
++        '    def __call__(\n'
++        '            self,\n'
++        '            foo: str,\n'
++        '            bar: int,\n'
++        '    ) -> int: ...\n',
++        'class _AsyncProtocol:\n'
++        '    async def send(\n'
++        '            self,\n'
++        '            payload: bytes,\n'
++        '    ) -> None: ...\n',
++        'class _InlineClass(\n'
++        '        object,\n'
++        '): ...\n',
++        'def single_line(\n'
++        '        a: int,\n'
++        '        b: int,\n'
++        ') -> int: return a + b\n',
++        'def normal_hang(\n'
++        '    a: int,\n'
++        ') -> None: ...\n',
++    ),
++)
++def test_inline_block_header_double_hang_no_e126(src):
++    checker = Checker(lines=src.splitlines(True))
++    errors = []
++    checker.report_error = (
++        lambda line_number, offset, text, check: errors.append(text.split()[0])
++    )
++    checker.check_all()
++    assert 'E126' not in errors
++    assert 'E125' not in errors
++    assert 'E129' not in errors
