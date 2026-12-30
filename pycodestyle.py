@@ -552,6 +552,34 @@ def indentation(logical_line, previous_logical, indent_char,
             yield 0, tmpl % (7, 'over-indented')
 
 
+def _is_inline_block_header(tokens):
+    idx = 0
+    while idx < len(tokens) and tokens[idx][0] in (
+        tokenize.INDENT, tokenize.DEDENT, tokenize.NL,
+    ):
+        idx += 1
+    if idx >= len(tokens) or tokens[idx][0] != tokenize.NAME:
+        return False
+    first = tokens[idx][1]
+    is_def_or_class = first in {'def', 'class'} or (
+        first == 'async' and idx + 1 < len(tokens) and
+        tokens[idx + 1][0] == tokenize.NAME and
+        tokens[idx + 1][1] == 'def'
+    )
+    if not is_def_or_class:
+        return False
+    depth = 0
+    for token_type, text, _, _, _ in tokens[idx:]:
+        if token_type == tokenize.OP:
+            if text in '([{':
+                depth += 1
+            elif text in ')]}' and depth > 0:
+                depth -= 1
+            elif text == ':' and depth == 0:
+                return True
+    return False
+
+
 @register_check
 def continued_indentation(logical_line, tokens, indent_level, hang_closing,
                           indent_char, indent_size, noqa, verbose):
@@ -591,6 +619,10 @@ def continued_indentation(logical_line, tokens, indent_level, hang_closing,
     # indents on the final continuation line; in turn, some other
     # indents are allowed to have an extra 4 spaces.
     indent_next = logical_line.endswith(':')
+    # Also allow an extra hanging indent on single-line def/class
+    # headers (e.g. Protocol stubs ending in `: ...`), without
+    # triggering E125/E129.
+    allow_double_hang = indent_next or _is_inline_block_header(tokens)
 
     row = depth = 0
     valid_hangs = (indent_size,) if indent_char != '\t' \
@@ -659,7 +691,7 @@ def continued_indentation(logical_line, tokens, indent_level, hang_closing,
                     # visual indent is broken
                     yield (start, "E128 continuation line "
                            "under-indented for visual indent")
-            elif hanging_indent or (indent_next and
+            elif hanging_indent or (allow_double_hang and
                                     rel_indent[row] == 2 * indent_size):
                 # hanging indent is verified
                 if close_bracket and not hang_closing:

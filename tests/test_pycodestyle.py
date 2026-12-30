@@ -77,3 +77,41 @@ def test_read_config_prefix(tmp_path):
     # `aaa/setup.cfg` should not be read -- it is not passed on cmdline
     opts = read_config(opts, args, arglist, parser)
     assert opts.exclude == ['root']
+
+
+@pytest.mark.parametrize(
+    'src',
+    (
+        'class _LongPollProtocol:\n'
+        '    def __call__(\n'
+        '            self,\n'
+        '            foo: str,\n'
+        '            bar: int,\n'
+        '    ) -> int: ...\n',
+        'class _AsyncProtocol:\n'
+        '    async def send(\n'
+        '            self,\n'
+        '            payload: bytes,\n'
+        '    ) -> None: ...\n',
+        'class _InlineClass(\n'
+        '        object,\n'
+        '): ...\n',
+        'def single_line(\n'
+        '        a: int,\n'
+        '        b: int,\n'
+        ') -> int: return a + b\n',
+        'def normal_hang(\n'
+        '    a: int,\n'
+        ') -> None: ...\n',
+    ),
+)
+def test_inline_block_header_double_hang_no_e126(src):
+    checker = Checker(lines=src.splitlines(True))
+    errors = []
+    checker.report_error = (
+        lambda line_number, offset, text, check: errors.append(text.split()[0])
+    )
+    checker.check_all()
+    assert 'E126' not in errors
+    assert 'E125' not in errors
+    assert 'E129' not in errors

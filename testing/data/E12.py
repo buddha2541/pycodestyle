@@ -395,3 +395,9 @@ def f1():
          open('/path/to/some/file/being/written', 'w') as file_2, \
           open('later-misindent'):
         file_2.write(file_1.read())
+#: E704:2:5 E126:3:17
+class _LongPollProtocol:
+    def __call__(
+                self,
+                foo: str,
+    ) -> int: ...
